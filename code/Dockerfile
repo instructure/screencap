@@ -1,5 +1,4 @@
-# The chromium build only currently exists for amd64
-FROM --platform=amd64 instructure/node:18
+FROM instructure/node:22
 
 ENV NODE_ENV test
 

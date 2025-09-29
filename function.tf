@@ -72,24 +72,51 @@ data "external" "package_zip" {
   program = ["${path.module}/zip.sh", "${path.module}/${var.name}-${null_resource.zip.id}.zip", local.source_path]
 }
 
+resource "null_resource" "chromium_layer" {
+  triggers = {
+    on_version_change = "${local.chromium_version}"
+  }
+
+  provisioner "local-exec" {
+    command = "curl -L -o ${path.module}/lambda_layer_payload.zip https://github.com/Sparticuz/chromium/releases/download/v${local.chromium_version}/chromium-v${local.chromium_version}-layer.${local.function_architecture}.zip"
+  }
+}
+
+resource "aws_s3_object" "layer" {
+  depends_on = [null_resource.chromium_layer]
+  bucket = aws_s3_bucket.packages.id
+  key    = "lambda_layers/${local.chromium_version}/chromium-v${local.chromium_version}-layer.${local.function_architecture}.zip"
+  source = "${path.module}/lambda_layer_payload.zip"
+
+  etag = filemd5("${path.module}/lambda_layer_payload.zip")
+}
+
+resource "aws_lambda_layer_version" "chromium" {
+  s3_bucket = aws_s3_object.layer.bucket
+  s3_key    = aws_s3_object.layer.key
+  layer_name = "chrome-aws-lambda-${replace(local.chromium_version, ".", "-")}-${local.function_architecture}"
+
+  compatible_runtimes = ["nodejs${local.node_version}.x"]
+  compatible_architectures = [local.function_architecture]
+}
+
 resource "aws_lambda_function" "lambda" {
   filename      = "${path.module}/${var.name}-${null_resource.zip.id}.zip"
   function_name = var.name
   handler       = "src/index.handler"
   role          = var.lambda_role == "" ? aws_iam_role.screencap_role[0].arn : data.aws_iam_role.screencap_role[0].arn
-  runtime       = "nodejs18.x"
+  runtime       = "nodejs${local.node_version}.x"
   timeout       = 60
   memory_size   = 3008
 
   source_code_hash = data.external.package_zip.result.hash
-
-  # This has sparticuz/chromium 117; bump to appropriate latest version when upgrading
-  # https://github.com/shelfio/chrome-aws-lambda-layer
-  layers = ["arn:aws:lambda:${data.aws_region.current.name}:764866452798:layer:chrome-aws-lambda:43"]
+  layers = [aws_lambda_layer_version.chromium.arn]
 
   environment {
     variables = var.env
   }
+
+  architectures = [local.function_architecture]
 
   tags = var.tags
 }

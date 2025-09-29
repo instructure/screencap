@@ -53,6 +53,11 @@ resource "aws_api_gateway_deployment" "api" {
   depends_on = [aws_api_gateway_integration.lambda]
 
   rest_api_id = aws_api_gateway_rest_api.api.id
+}
+
+resource "aws_api_gateway_stage" "prod" {
+  deployment_id = aws_api_gateway_deployment.api.id
+  rest_api_id = aws_api_gateway_rest_api.api.id
   stage_name  = "prod"
 
   lifecycle {
@@ -78,7 +83,7 @@ resource "aws_api_gateway_base_path_mapping" "path_mapping" {
   count = var.domain_name == "" ? 0 : 1
 
   api_id      = aws_api_gateway_rest_api.api.id
-  stage_name  = aws_api_gateway_deployment.api.stage_name
+  stage_name  = aws_api_gateway_stage.prod.stage_name
   domain_name = aws_api_gateway_domain_name.api[0].domain_name
 }
 
@@ -87,7 +92,7 @@ resource "aws_api_gateway_usage_plan" "usageplan" {
 
   api_stages {
     api_id = aws_api_gateway_rest_api.api.id
-    stage  = aws_api_gateway_deployment.api.stage_name
+    stage  = aws_api_gateway_stage.prod.stage_name
   }
 
   tags = var.tags
@@ -109,7 +114,7 @@ resource "aws_api_gateway_usage_plan_key" "main" {
 }
 
 output "base_url" {
-  value = aws_api_gateway_deployment.api.invoke_url
+  value = aws_api_gateway_stage.prod.invoke_url
 }
 
 output "domain_cname" {
