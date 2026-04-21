@@ -44,6 +44,14 @@ exports.rawHandler = async (event) => {
   if (!url) {
     throw new Error("URL cannot be empty");
   }
+
+  const urlObj = new URL(url);
+  if (urlObj.protocol !== "http:" && urlObj.protocol !== "https:") {
+    throw new Error(
+      `Only http and https URLs are allowed, got: ${urlObj.protocol}`,
+    );
+  }
+
   console.log("Screenshotting: " + url);
 
   const browser = await puppeteerLaunch();

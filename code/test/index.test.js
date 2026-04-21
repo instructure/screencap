@@ -20,6 +20,17 @@ test("Rejects get requests without a URL", async () => {
   ).rejects.toThrow(/URL/);
 });
 
+test("Rejects non-http(s) URLs", async () => {
+  await expect(
+    index.rawHandler({
+      httpMethod: "GET",
+      queryStringParameters: {
+        url: "ftp://example.com/file.txt",
+      },
+    }),
+  ).rejects.toThrow(/Only http and https URLs are allowed/);
+});
+
 test("Returns an error when loading a nonexistant page", async () => {
   await expect(
     index.rawHandler({
