@@ -34,6 +34,54 @@ const puppeteerLaunch = async function () {
   }
 };
 
+// Errors that mean Chromium (or the environment it runs in) is in a bad state.
+// Once one of these happens, every later request in this execution environment
+// is likely to fail the same way, so force lambda to recycle the environment.
+const POISONED_ERROR_PATTERNS = [
+  /ERR_INSUFFICIENT_RESOURCES/,
+  /Tab target session is not defined/,
+  /Target closed/,
+  /Session closed/,
+  /Connection closed/,
+  /Protocol error/,
+  /Failed to launch the browser process/,
+  /spawn .*(ENOMEM|EMFILE|EAGAIN)/,
+];
+
+let environmentPoisoned = false;
+
+const isPoisonedError = (error) => {
+  const message = String((error && error.message) || error);
+  return POISONED_ERROR_PATTERNS.some((pattern) => pattern.test(message));
+};
+
+const closeBrowser = async (browser) => {
+  if (!browser) {
+    return;
+  }
+  const child = browser.process();
+  let timer;
+  try {
+    await Promise.race([
+      browser.close(),
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("browser.close() timed out")),
+          5000,
+        );
+      }),
+    ]);
+  } catch (e) {
+    console.log("Error closing browser, killing process: " + e);
+    environmentPoisoned = true;
+    if (child && !child.killed) {
+      child.kill("SIGKILL");
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
 exports.rawHandler = async (event) => {
   if (event.httpMethod !== "GET") {
     throw new Error(
@@ -54,11 +102,11 @@ exports.rawHandler = async (event) => {
 
   console.log("Screenshotting: " + url);
 
-  const browser = await puppeteerLaunch();
-  const page = await browser.newPage();
-
+  let browser;
   let body = "";
   try {
+    browser = await puppeteerLaunch();
+    const page = await browser.newPage();
     await page.goto(url, { waitUntil: ["domcontentloaded"] });
     // wait for 2 seconds
     await new Promise((r) => setTimeout(r, 2000));
@@ -67,16 +115,13 @@ exports.rawHandler = async (event) => {
       fullPage: true,
     });
     console.log("Screenshotting Done! " + url);
-  } finally {
-    const pages = await browser.pages();
-    for (let i = 0; i < pages.length; i++) {
-      try {
-        await pages[i].close();
-      } catch (e) {
-        console.log("Error closing page: " + e);
-      }
+  } catch (e) {
+    if (isPoisonedError(e)) {
+      environmentPoisoned = true;
     }
-    await browser.close();
+    throw e;
+  } finally {
+    await closeBrowser(browser);
   }
 
   const response = {
@@ -88,4 +133,23 @@ exports.rawHandler = async (event) => {
   return response;
 };
 
-exports.handler = Sentry.AWSLambda.wrapHandler(exports.rawHandler);
+const sentryHandler = Sentry.AWSLambda.wrapHandler(exports.rawHandler);
+
+exports.handler = async (event, context) => {
+  try {
+    return await sentryHandler(event, context);
+  } catch (e) {
+    if (environmentPoisoned) {
+      console.log("Execution environment is poisoned, exiting to recycle it");
+      try {
+        await Sentry.flush(2000);
+      } catch (flushError) {
+        console.log("Error flushing Sentry: " + flushError);
+      }
+      process.exit(1);
+    }
+    throw e;
+  }
+};
+
+exports.isPoisonedError = isPoisonedError;
