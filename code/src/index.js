@@ -5,6 +5,9 @@ const Sentry = require("@sentry/serverless");
 if (process.env.SENTRY_DSN) {
   Sentry.AWSLambda.init({
     dsn: process.env.SENTRY_DSN,
+    sampleRate: process.env.SENTRY_SAMPLE_RATE
+      ? parseFloat(process.env.SENTRY_SAMPLE_RATE)
+      : 1.0,
   });
 }
 
