@@ -1,1 +1,36 @@
-../code/package.json
+{
+  "name": "screencap",
+  "description": "A simple service to take screenshots of webpages",
+  "version": "0.0.1",
+  "private": true,
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@sentry/serverless": "^6.11.0",
+    "puppeteer-core": "24.42.0"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "138.0.2",
+    "eslint": "^8.51.0",
+    "eslint-config-prettier": "^9.0.0",
+    "eslint-plugin-jest": "^27.4.2",
+    "express": "^4.18.2",
+    "jest": "^29.7.0",
+    "jest-dev-server": "^9.0.1",
+    "prettier": "3.0.3",
+    "puppeteer": "24.15.0"
+  },
+  "scripts": {
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "ci": "npm run lint && npm run format:check && npm run test"
+  },
+  "jest": {
+    "globalSetup": "./test/global_setup.js",
+    "globalTeardown": "./test/global_teardown.js"
+  }
+}
