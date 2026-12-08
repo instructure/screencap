@@ -1,9 +1,19 @@
-const puppeteer = require("puppeteer-core");
-const chromium = require("@sparticuz/chromium");
-const Sentry = require("@sentry/serverless");
+import puppeteer from "puppeteer-core";
+import * as Sentry from "@sentry/aws-serverless";
+
+const LAMBDA_CHROME_ARGS = [
+  // Lambda doesn't allow the namespaces chromium's sandbox needs
+  "--no-sandbox",
+  "--no-zygote",
+  // Lambda's /dev/shm is too small for chromium's shared memory, so use /tmp
+  "--disable-dev-shm-usage",
+  "--disable-gpu",
+  "--disk-cache-size=0",
+  "--media-cache-size=0",
+];
 
 if (process.env.SENTRY_DSN) {
-  Sentry.AWSLambda.init({
+  Sentry.init({
     dsn: process.env.SENTRY_DSN,
     sampleRate: process.env.SENTRY_SAMPLE_RATE
       ? parseFloat(process.env.SENTRY_SAMPLE_RATE)
@@ -11,28 +21,20 @@ if (process.env.SENTRY_DSN) {
   });
 }
 
-chromium.setHeadlessMode = true;
-
 const puppeteerLaunch = async function () {
   if (global.localChromium) {
     return await puppeteer.launch({
       defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 2 },
       channel: "chrome",
-      ignoreHTTPSErrors: true,
-      headless: "new",
+      headless: true,
     });
   } else {
-    const customArgs = Array.from(chromium.args);
-    customArgs.push("--disable-gpu");
-    customArgs.push("--disk-cache-size=0");
-    customArgs.push("--media-cache-size=0");
+    // chrome-headless-shell installed in the lambda image (see Dockerfile)
     return await puppeteer.launch({
-      args: customArgs,
+      args: LAMBDA_CHROME_ARGS,
       defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 2 },
-      executablePath: await chromium.executablePath(),
-      headless: chromium.headless,
-      ignoreDefaultArgs: ["--disk-cache-size", "--in-process-gpu"],
-      ignoreHTTPSErrors: true,
+      executablePath: process.env.CHROME_EXECUTABLE_PATH,
+      headless: "shell",
     });
   }
 };
@@ -85,7 +87,7 @@ const closeBrowser = async (browser) => {
   }
 };
 
-exports.rawHandler = async (event) => {
+export const rawHandler = async (event) => {
   if (event.httpMethod !== "GET") {
     throw new Error(
       `takeScreenshot only accepts GET method, you tried: ${event.httpMethod}`,
@@ -136,9 +138,9 @@ exports.rawHandler = async (event) => {
   return response;
 };
 
-const sentryHandler = Sentry.AWSLambda.wrapHandler(exports.rawHandler);
+const sentryHandler = Sentry.wrapHandler(rawHandler);
 
-exports.handler = async (event, context) => {
+export const handler = async (event, context) => {
   try {
     return await sentryHandler(event, context);
   } catch (e) {
@@ -155,4 +157,4 @@ exports.handler = async (event, context) => {
   }
 };
 
-exports.isPoisonedError = isPoisonedError;
+export { isPoisonedError };
