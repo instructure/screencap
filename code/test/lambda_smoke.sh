@@ -42,7 +42,7 @@ docker run -d --name "$container" \
   "$image" >/dev/null
 
 invoke() {
-  curl -sS --retry 10 --retry-connrefused --retry-delay 1 \
+  curl -sS --retry 10 --retry-all-errors --retry-delay 1 \
     -X POST "http://127.0.0.1:${emulator_port}/2015-03-31/functions/function/invocations" \
     -d "{\"httpMethod\": \"GET\", \"queryStringParameters\": {\"url\": \"http://host.docker.internal:${page_port}/\"}}"
 }
