@@ -20,10 +20,24 @@ sensitive.
 
 ## Deploying
 
-The lambda is deployable as a terraform module:
+The lambda runs as a container image. Every merge to master builds
+`code/Dockerfile` and publishes it to `ghcr.io/instructure/screencap`
+(tagged `master` and with the commit SHA) through `.github/workflows/ci.yml`,
+after the tests and a smoke test of the image pass. The image includes the
+`chrome-headless-shell` build that matches the pinned puppeteer version, so
+upgrading puppeteer (`puppeteer-core` and `puppeteer` together) upgrades
+chrome.
+
+Lambda only runs images from a regular ECR repository in its own region, so the
+terraform module creates one and copies the published image into it. That copy
+pulls and pushes through a docker daemon (no build), so the machine running
+terraform needs access to one. Each plan resolves `image_tag` (default
+`master`) to a digest, and the lambda only updates when that digest changes.
+
+Deploy the module with terraform:
 ```
 module "screencap" {
-  source = "path/to/screencap"
+  source = "git::https://github.com/instructure/screencap.git?ref=master"
 
   name            = "screencap-prod"
   # Optional
@@ -76,7 +90,17 @@ terraform output.  On success, the api will return a PNG of the webpage with a
 
 ## Developing
 
-In the `code` directory, run `npm install`.  Tests can be run with `npm run test`.
+In the `code` directory, run `npm install`, then
+`npx puppeteer browsers install chrome-headless-shell` to get the browser the
+tests use. Run lint, the format check and the tests with `npm run ci`.
+
+CI runs the same checks inside the lambda image (same OS, libraries, fonts and
+browser), then invokes the lambda image through the Runtime Interface Emulator:
+```
+docker build --target test -t screencap-test . && docker run --rm screencap-test
+docker build -t screencap-lambda . && test/lambda_smoke.sh screencap-lambda
+```
+
 You can take screenshots locally with `bin/local_run`:
 ```
 bin/local_run http://canvas.instructure.com test.png

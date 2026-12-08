@@ -1,4 +1,6 @@
-const index = require("../src/index");
+import { jest } from "@jest/globals";
+import puppeteer from "puppeteer-core";
+import * as index from "../src/index.js";
 
 test("Rejects non-get requests", async () => {
   await expect(
@@ -76,7 +78,6 @@ describe("environment recycling", () => {
   });
 
   test("Closes the browser when the page fails to load", async () => {
-    const puppeteer = require("puppeteer-core");
     const realLaunch = puppeteer.launch.bind(puppeteer);
     let launched;
     const spy = jest

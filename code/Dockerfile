@@ -1,23 +1,66 @@
-FROM instructure/node:22
+# The screencap lambda image, and a test image built on the same base.
+#
+#   docker build --target test -t screencap-test . && docker run --rm screencap-test   # lint, format check, jest
+#   docker build -t screencap-lambda .                                                 # the lambda (runtime stage)
+#
+# CI (.github/workflows/ci.yml) runs both, invokes the lambda image through the Runtime Interface Emulator
+# (test/lambda_smoke.sh), and on master publishes it to ghcr.io. The terraform module copies it into ECR because
+# Lambda can only run images from a regular ECR repository.
 
-ENV NODE_ENV test
+FROM public.ecr.aws/lambda/nodejs:24 AS base
 
-USER root
+# Shared libraries chrome-headless-shell links against that the base image lacks (found with ldd), plus fonts covering
+# Latin, CJK, Arabic, Hebrew, Thai, Khmer, Devanagari and emoji. mesa-libgbm brings in mesa-dri-drivers and llvm-libs
+# (~190MB), which can't be avoided because chrome links libgbm.
+RUN dnf install -y \
+      alsa-lib at-spi2-core atk dbus-libs expat libX11 libXcomposite libXdamage libXext libXfixes libXrandr libxcb \
+      libxkbcommon mesa-libgbm nspr nss nss-util systemd-libs \
+      fontconfig dejavu-sans-fonts google-noto-sans-cjk-ttc-fonts google-noto-emoji-color-fonts \
+      google-noto-sans-arabic-vf-fonts google-noto-sans-devanagari-vf-fonts google-noto-sans-hebrew-vf-fonts \
+      google-noto-sans-khmer-vf-fonts google-noto-sans-thai-vf-fonts google-noto-sans-vf-fonts \
+      google-noto-serif-vf-fonts liberation-fonts \
+ && dnf clean all \
+ && fc-cache -f
 
-# Depedencies taken from here: https://github.com/puppeteer/puppeteer/blob/6098bab2ba68276c85a974e17c9fe3bdac8c4c58/docs/troubleshooting.md#chrome-doesnt-launch-on-linux (chromium) and 
-# from here https://github.com/puppeteer/puppeteer/blob/6098bab2ba68276c85a974e17c9fe3bdac8c4c58/docker/Dockerfile (fonts)
-# to allow chromium to run
-RUN apt-get update --quiet=2 \
- && apt-get install --quiet=2 ca-certificates fonts-liberation libasound2 libatk-bridge2.0-0 libatk1.0-0 libc6 libcairo2 \
-     libcups2 libdbus-1-3 libexpat1 libfontconfig1 libgbm1 libgcc1 libglib2.0-0 libgtk-3-0 libnspr4 libnss3 libpango-1.0-0 \
-     libpangocairo-1.0-0 libstdc++6  libx11-6 libx11-xcb1 libxcb1 libxcomposite1 libxcursor1 libxdamage1 libxext6 \
-     libxfixes3 libxi6 libxrandr2 libxrender1 libxss1 libxtst6 lsb-release wget xdg-utils \
-     fonts-ipafont-gothic fonts-wqy-zenhei fonts-thai-tlwg fonts-khmeros fonts-kacst fonts-freefont-ttf > /dev/null \
- && apt-get clean \
- && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+# Lambda's filesystem is read-only apart from /tmp, so point anything chromium writes under HOME there
+ENV HOME=/tmp \
+    XDG_CONFIG_HOME=/tmp/.config \
+    XDG_CACHE_HOME=/tmp/.cache \
+    CHROME_EXECUTABLE_PATH=/opt/chrome-headless-shell/chrome-headless-shell
 
-USER docker
+FROM base AS build
 
-COPY --chown=docker:docker ./package.json ./package-lock.json ./
-RUN npm install
-COPY --chown=docker:docker  . ./
+# @puppeteer/browsers needs unzip to extract the browser; find locates the binary afterwards
+RUN dnf install -y unzip findutils && dnf clean all
+
+WORKDIR /build
+COPY package.json package-lock.json ./
+
+# Dev dependencies include puppeteer, whose browsers CLI installs the chrome-headless-shell build matching the pinned
+# puppeteer-core version. Chrome for Testing publishes linux-arm64 builds from Chrome 153 on, so puppeteer must stay
+# new enough to pin one of those.
+RUN PUPPETEER_SKIP_DOWNLOAD=true npm ci \
+ && PUPPETEER_CACHE_DIR=/tmp/puppeteer npx puppeteer browsers install chrome-headless-shell \
+ && mv "$(dirname "$(find /tmp/puppeteer -type f -name chrome-headless-shell | head -n 1)")" /opt/chrome-headless-shell
+
+WORKDIR /function
+COPY package.json package-lock.json ./
+RUN PUPPETEER_SKIP_DOWNLOAD=true npm ci --omit=dev
+COPY src ./src
+
+# Lint, format check and jest, against the same OS, libraries, fonts and browser as the lambda
+FROM base AS test
+# jest-dev-server's teardown uses ps to stop the sample server
+RUN dnf install -y procps-ng && dnf clean all
+COPY --from=build /opt/chrome-headless-shell /opt/chrome-headless-shell
+WORKDIR /test
+COPY --from=build /build/node_modules ./node_modules
+COPY . .
+ENTRYPOINT []
+CMD ["npm", "run", "ci"]
+
+# Last, so it's what a plain `docker build` produces
+FROM base AS runtime
+COPY --from=build /opt/chrome-headless-shell /opt/chrome-headless-shell
+COPY --from=build /function ${LAMBDA_TASK_ROOT}
+CMD ["src/index.handler"]

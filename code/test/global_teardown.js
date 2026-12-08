@@ -1,5 +1,5 @@
-const { teardown: teardownDevServer } = require("jest-dev-server");
+import jestDevServer from "jest-dev-server";
 
-module.exports = async function globalTeardown() {
-  await teardownDevServer(globalThis.servers);
-};
+export default async function globalTeardown() {
+  await jestDevServer.teardown(globalThis.servers);
+}

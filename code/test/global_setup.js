@@ -1,9 +1,9 @@
-const { setup: setupDevServer } = require("jest-dev-server");
+import jestDevServer from "jest-dev-server";
 
-module.exports = async function globalSetup() {
-  globalThis.servers = await setupDevServer({
+export default async function globalSetup() {
+  globalThis.servers = await jestDevServer.setup({
     command: `node test/sampleServer.js`,
     launchTimeout: 50000,
     port: 2001,
   });
-};
+}
