@@ -14,8 +14,8 @@ resource "aws_api_gateway_resource" "api_proxy" {
 }
 
 resource "aws_api_gateway_method" "api_proxy" {
-  rest_api_id   = aws_api_gateway_rest_api.api.id
-  resource_id   = aws_api_gateway_resource.api_proxy.id
+  rest_api_id = aws_api_gateway_rest_api.api.id
+  resource_id = aws_api_gateway_resource.api_proxy.id
 
   http_method      = "ANY"
   authorization    = "NONE"
@@ -41,6 +41,9 @@ resource "aws_api_gateway_method_response" "response_200" {
 }
 
 resource "aws_api_gateway_integration_response" "lambda" {
+  # Nothing below references the integration, and it waits on the lambda (and so the image copy)
+  depends_on = [aws_api_gateway_integration.lambda]
+
   rest_api_id = aws_api_gateway_rest_api.api.id
   resource_id = aws_api_gateway_method.api_proxy.resource_id
   http_method = aws_api_gateway_method.api_proxy.http_method
@@ -50,15 +53,18 @@ resource "aws_api_gateway_integration_response" "lambda" {
 }
 
 resource "aws_api_gateway_deployment" "api" {
-  depends_on = [aws_api_gateway_integration.lambda]
+  depends_on = [
+    aws_api_gateway_integration.lambda,
+    aws_api_gateway_integration_response.lambda,
+  ]
 
   rest_api_id = aws_api_gateway_rest_api.api.id
 }
 
 resource "aws_api_gateway_stage" "prod" {
   deployment_id = aws_api_gateway_deployment.api.id
-  rest_api_id = aws_api_gateway_rest_api.api.id
-  stage_name  = "prod"
+  rest_api_id   = aws_api_gateway_rest_api.api.id
+  stage_name    = "prod"
 
   lifecycle {
     create_before_destroy = true
@@ -122,5 +128,5 @@ output "domain_cname" {
 }
 
 output "api_keys" {
-  value = {for key, val in aws_api_gateway_api_key.key : key => val.value}
+  value = { for key, val in aws_api_gateway_api_key.key : key => val.value }
 }
