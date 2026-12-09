@@ -5,6 +5,11 @@ const LAMBDA_CHROME_ARGS = [
   // Lambda doesn't allow the namespaces chromium's sandbox needs
   "--no-sandbox",
   "--no-zygote",
+  // Lambda's seccomp policy rejects prctl(PR_SET_NO_NEW_PRIVS), so chromium's
+  // child processes die at startup and the browser never prints its DevTools
+  // URL. The Runtime Interface Emulator doesn't enforce this, so it only shows
+  // up in real lambda.
+  "--single-process",
   // Lambda's /dev/shm is too small for chromium's shared memory, so use /tmp
   "--disable-dev-shm-usage",
   "--disable-gpu",
