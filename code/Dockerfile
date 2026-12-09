@@ -26,7 +26,9 @@ RUN dnf install -y \
 ENV HOME=/tmp \
     XDG_CONFIG_HOME=/tmp/.config \
     XDG_CACHE_HOME=/tmp/.cache \
-    CHROME_EXECUTABLE_PATH=/opt/chrome-headless-shell/chrome-headless-shell
+    CHROME_EXECUTABLE_PATH=/opt/chrome-headless-shell/chrome-headless-shell \
+    # Lets src/prefetch.js keep enough reads in flight against the lazily-loaded image
+    UV_THREADPOOL_SIZE=64
 
 FROM base AS build
 
