@@ -68,6 +68,16 @@ resource "aws_lambda_function" "lambda" {
   tags = var.tags
 }
 
+# Preload important files from ECR into Lambda's cache so API Gateway executions don't time out
+resource "aws_lambda_invocation" "warmup" {
+  function_name = aws_lambda_function.lambda.function_name
+  input         = jsonencode({ warmup = true })
+
+  triggers = {
+    image_uri = aws_lambda_function.lambda.image_uri
+  }
+}
+
 resource "aws_lambda_permission" "gateway" {
   statement_id  = "AllowAPIGatewayInvoke"
   action        = "lambda:InvokeFunction"

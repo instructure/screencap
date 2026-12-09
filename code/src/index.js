@@ -1,5 +1,8 @@
 import puppeteer from "puppeteer-core";
 import * as Sentry from "@sentry/aws-serverless";
+import { readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { prefetch } from "./prefetch.js";
 
 const LAMBDA_CHROME_ARGS = [
   // Lambda doesn't allow the namespaces chromium's sandbox needs
@@ -26,6 +29,42 @@ if (process.env.SENTRY_DSN) {
   });
 }
 
+// Enumerate absolute paths to files that are worth preloading from ECR
+// to avoid timeouts from the first-cold-start fetch penalty
+const lambdaPrefetchPaths = () => {
+  const list = (dir, include) =>
+    readdirSync(dir, { withFileTypes: true })
+      .filter(include)
+      .map((entry) => join(dir, entry.name));
+  return [
+    // chromium's top-level files; locales/ and hyphen-data/ are read on demand
+    ...list(dirname(process.env.CHROME_EXECUTABLE_PATH), (e) => e.isFile()),
+    // libgbm links mesa's gallium driver, which links LLVM: ~140MB
+    ...list("/usr/lib64", (e) => /^lib(gallium|LLVM)-.*\.so/.test(e.name)),
+    "/usr/lib/fontconfig/cache",
+    // Every font family, but only the regular weight of the large CJK fonts
+    ...list("/usr/share/fonts", (e) => e.name !== "google-noto-cjk"),
+    "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+  ];
+};
+
+// Started as the module loads, so it overlaps lambda's init phase
+const prefetched = process.env.AWS_LAMBDA_FUNCTION_NAME
+  ? (async () => {
+      const start = Date.now();
+      try {
+        const bytes = await prefetch(lambdaPrefetchPaths());
+        console.log(
+          `Prefetched ${Math.round(bytes / 1e6)} MB in ${
+            Date.now() - start
+          } ms`,
+        );
+      } catch (e) {
+        console.log("Prefetch failed: " + e);
+      }
+    })()
+  : Promise.resolve();
+
 const puppeteerLaunch = async function () {
   if (global.localChromium) {
     return await puppeteer.launch({
@@ -34,6 +73,7 @@ const puppeteerLaunch = async function () {
       headless: true,
     });
   } else {
+    await prefetched;
     // chrome-headless-shell installed in the lambda image (see Dockerfile)
     return await puppeteer.launch({
       args: LAMBDA_CHROME_ARGS,
@@ -93,6 +133,12 @@ const closeBrowser = async (browser) => {
 };
 
 export const rawHandler = async (event) => {
+  // For use from terraform, not API gateway
+  if (event.warmup === true) {
+    await prefetched;
+    return { warmedUp: true };
+  }
+
   if (event.httpMethod !== "GET") {
     throw new Error(
       `takeScreenshot only accepts GET method, you tried: ${event.httpMethod}`,

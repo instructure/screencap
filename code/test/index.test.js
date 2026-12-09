@@ -2,6 +2,18 @@ import { jest } from "@jest/globals";
 import puppeteer from "puppeteer-core";
 import * as index from "../src/index.js";
 
+test("Answers the warm-up event without taking a screenshot", async () => {
+  const launch = jest.spyOn(puppeteer, "launch");
+  try {
+    await expect(index.rawHandler({ warmup: true })).resolves.toEqual({
+      warmedUp: true,
+    });
+    expect(launch).not.toHaveBeenCalled();
+  } finally {
+    launch.mockRestore();
+  }
+});
+
 test("Rejects non-get requests", async () => {
   await expect(
     index.rawHandler({

@@ -34,6 +34,11 @@ pulls and pushes through a docker daemon (no build), so the machine running
 terraform needs access to one. Each plan resolves `image_tag` (default
 `master`) to a digest, and the lambda only updates when that digest changes.
 
+Lambda loads container images lazily, and reads of a newly deployed image are
+slow (around 10MB/s) until Lambda has cached them. After each image change
+the module invokes the lambda once with a warm-up event to transfer the important
+large files from ECR into Lambda's internal storage
+
 Deploy the module with terraform:
 ```
 module "screencap" {
@@ -99,6 +104,17 @@ browser), then invokes the lambda image through the Runtime Interface Emulator:
 ```
 docker build --target test -t screencap-test . && docker run --rm screencap-test
 docker build -t screencap-lambda . && test/lambda_smoke.sh screencap-lambda
+```
+
+To try a change in a real lambda before merging it, push it to a branch named
+`debug-<something>`. CI publishes those branches' images tagged with the branch
+name, so a dev deployment can point at both the branch's module and its image:
+```
+module "screencap" {
+  source    = "git::https://github.com/instructure/screencap.git?ref=debug-<something>"
+  image_tag = "debug-<something>"
+  ...
+}
 ```
 
 You can take screenshots locally with `bin/local_run`:
